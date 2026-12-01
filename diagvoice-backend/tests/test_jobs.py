@@ -35,6 +35,39 @@ def submit(c, key, kind="togg", **form):
     return c.post("/v1/jobs", files={"file": AUDIO}, data={"kind": kind, **form}, headers={"X-API-Key": key})
 
 
+def test_redis_socket_timeout_exceeds_blpop_wait(monkeypatch):
+    """Bağlantı zaman aşımı BLPOP beklemesinden uzun olmalı; yoksa boş kuyruk sürekli TimeoutError verir."""
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")  # bağlanmaz, yalnızca ayar kontrol edilir
+    JS.set_redis(None)
+    try:
+        conn = JS.get_redis().connection_pool.make_connection()
+        assert conn.socket_timeout is not None
+        assert conn.socket_timeout >= JS.BLPOP_TIMEOUT_SEC + 5
+    finally:
+        JS.set_redis(None)
+
+
+def test_worker_loop_uses_shared_blpop_timeout(monkeypatch):
+    seen = []
+
+    class FakeRedis:
+        async def blpop(self, keys, timeout):
+            seen.append((keys, timeout))
+            runner._stop.set()
+            return None
+
+    monkeypatch.setattr(JQ, "get_redis", lambda: FakeRedis())
+
+    async def t():
+        nonlocal runner
+        runner = JQ.JobRunner({}, concurrency=1)
+        await runner._loop(0)
+
+    runner = None
+    run(t())
+    assert seen == [([JQ.Q], JS.BLPOP_TIMEOUT_SEC)]
+
+
 def test_job_lifecycle(redis_env, env):
     async def t():
         runner = JQ.JobRunner(A._V1_HANDLERS, concurrency=1)

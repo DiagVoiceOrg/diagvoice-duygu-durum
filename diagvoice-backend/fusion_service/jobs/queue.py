@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 from fastapi import HTTPException
 
 from fusion_service.apikeys.errors import ApiError
-from fusion_service.jobs.store import get_redis
+from fusion_service.jobs.store import BLPOP_TIMEOUT_SEC, get_redis
 
 _log = logging.getLogger("diagvoice.jobs")
 
@@ -236,7 +236,7 @@ class JobRunner:
         r = get_redis()
         while not self._stop.is_set():
             try:
-                item = await r.blpop([Q], timeout=5)
+                item = await r.blpop([Q], timeout=BLPOP_TIMEOUT_SEC)
                 if not item:
                     continue
                 await self.run_one(item[1])
